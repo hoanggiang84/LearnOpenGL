@@ -16,8 +16,22 @@ namespace OpenGLUtilities
             using (StreamReader sr = new StreamReader(filename))
                 GL.ShaderSource(id, sr.ReadToEnd());
             GL.CompileShader(id);
+
+            int compileStatus;
+            GL.GetShader(id, ShaderParameter.CompileStatus, out compileStatus);
+            string infoLog = GL.GetShaderInfoLog(id);
+
+            if (compileStatus == 0)
+            {
+                GL.DeleteShader(id);
+                id = 0;
+                return string.IsNullOrWhiteSpace(infoLog)
+                    ? $"Failed to compile {type} shader '{filename}'."
+                    : infoLog;
+            }
+
             GL.AttachShader(program, id);
-            return GL.GetShaderInfoLog(id);
+            return infoLog;
         }
 
 

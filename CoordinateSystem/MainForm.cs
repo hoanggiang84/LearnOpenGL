@@ -7,6 +7,7 @@ using System.ComponentModel;
 using System.Data;
 using System.Drawing;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -16,10 +17,12 @@ namespace CoordinateSystem
     public partial class MainForm : Form
     {
         private const float SCALE_FACTOR = 5.0f;
+        private const float MIN_SCALE = 0.05f;
         private const float FOV = 45.0f;
         private const float ZNEAR = 0.1f;
         private const float ZFAR = 100.0f;
-        private float aspect;
+        private float aspect = 1.0f;
+        private bool glLoaded = false;
         private int pgmID;
         private int vsID;
         private int fsID;
@@ -28,31 +31,33 @@ namespace CoordinateSystem
         private int uniform_mview;
         private int vbo_position;
         private int vbo_color;
-        private int vbo_mview;
         private int ibo_elements;
 
         private int[] indicedata;
 
         private Vector3[] vertdata;
         private Vector3[] coldata;
-        private Matrix4[] mviewdata;
 
         private List<Volume> objs = new List<Volume>();
 
         private Camera camera = new Camera();
-        private Quaternion rotate = Quaternion.Identity;
         private Matrix4 transform = Matrix4.Identity;
         private Point startPoint;
         private List<Transform3D> transforms = new List<Transform3D>();
         private Transform3D currentTrans = new TranslateTransform3D();
-        private Quaternion rotation;
+        private Quaternion rotation = Quaternion.Identity;
         private Cursor rotateCursor;
         private Cursor scaleCursor;
         private Cursor translateCursor;
+        private IntPtr rotateIconHandle = IntPtr.Zero;
+        private IntPtr scaleIconHandle = IntPtr.Zero;
 
         private Keys clickedKey = Keys.None;
         private ChangeMode changeMode = ChangeMode.None;
         private Vector3 startCickedPosition;
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern bool DestroyIcon(IntPtr handle);
 
         public MainForm()
         {
@@ -61,11 +66,24 @@ namespace CoordinateSystem
 
         private void panelOpenGL_Paint(object sender, PaintEventArgs e)
         {
+            if (!glLoaded || panelOpenGL.ClientSize.Height == 0)
+                return;
+
+            panelOpenGL.MakeCurrent();
             GL.Viewport(panelOpenGL.ClientRectangle);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             GL.Enable(EnableCap.DepthTest);
 
+            GL.UseProgram(pgmID);
+
+            GL.BindBuffer(BufferTarget.ElementArrayBuffer, ibo_elements);
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, vbo_position);
+            GL.VertexAttribPointer(attribute_vpos, 3, VertexAttribPointerType.Float, false, 0, 0);
             GL.EnableVertexAttribArray(attribute_vpos);
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, vbo_color);
+            GL.VertexAttribPointer(attribute_vcol, 3, VertexAttribPointerType.Float, false, 0, 0);
             GL.EnableVertexAttribArray(attribute_vcol);
 
             int indiceat = 0;
@@ -75,9 +93,10 @@ namespace CoordinateSystem
                 GL.DrawElements(BeginMode.Triangles, v.IndiceCount, DrawElementsType.UnsignedInt, indiceat * sizeof(int));
                 indiceat += v.IndiceCount;
             }
-            GL.PopMatrix();
+
             GL.DisableVertexAttribArray(attribute_vpos);
             GL.DisableVertexAttribArray(attribute_vcol);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
 
             GL.Flush();
 
@@ -86,25 +105,14 @@ namespace CoordinateSystem
 
         private void timerUpdateFrame_Tick(object sender, EventArgs e)
         {
-            GL.BindBuffer(BufferTarget.ElementArrayBuffer, ibo_elements);
-            GL.BufferData(BufferTarget.ElementArrayBuffer, (IntPtr)(indicedata.Length * sizeof(int)), indicedata, BufferUsageHint.StaticDraw);
+            if (!glLoaded || panelOpenGL.ClientSize.Height == 0)
+                return;
 
-            GL.BindBuffer(BufferTarget.ArrayBuffer, vbo_position);
-            GL.BufferData<Vector3>(BufferTarget.ArrayBuffer, (IntPtr)(vertdata.Length * Vector3.SizeInBytes), vertdata, BufferUsageHint.StaticDraw);
-            GL.VertexAttribPointer(attribute_vpos, 3, VertexAttribPointerType.Float, false, 0, 0);
-
-            GL.BindBuffer(BufferTarget.ArrayBuffer, vbo_color);
-            GL.BufferData<Vector3>(BufferTarget.ArrayBuffer, (IntPtr)(coldata.Length * Vector3.SizeInBytes), coldata, BufferUsageHint.StaticDraw);
-            GL.VertexAttribPointer(attribute_vcol, 3, VertexAttribPointerType.Float, true, 0, 0);
-
-            GL.UseProgram(pgmID);
-            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
-
-            var perspectiveFov = Matrix4.CreatePerspectiveFieldOfView(ExtensionGL.Radians(FOV), aspect, ZNEAR, ZFAR); 
+            var perspectiveFov = Matrix4.CreatePerspectiveFieldOfView(ExtensionGL.Radians(FOV), aspect, ZNEAR, ZFAR);
             foreach (Volume v in objs)
             {
                 v.ViewProjectionMatrix = camera.GetViewMatrix() * perspectiveFov;
-                v.ModelViewProjectionMatrix = transform * v.ModelMatrix * v.ViewProjectionMatrix ;
+                v.ModelViewProjectionMatrix = transform * v.ModelMatrix * v.ViewProjectionMatrix;
             }
             panelOpenGL.Invalidate();
         }
@@ -113,9 +121,32 @@ namespace CoordinateSystem
         {
             camera.Position = new Vector3(0f, 0f, 1f);
             pgmID = GL.CreateProgram();
-            ExtensionGL.LoadShader("Shaders/vs.glsl", ShaderType.VertexShader, pgmID, out vsID);
-            ExtensionGL.LoadShader("Shaders/fs.glsl", ShaderType.FragmentShader, pgmID, out fsID);
+            string vsLog = ExtensionGL.LoadShader("Shaders/vs.glsl", ShaderType.VertexShader, pgmID, out vsID);
+            string fsLog = ExtensionGL.LoadShader("Shaders/fs.glsl", ShaderType.FragmentShader, pgmID, out fsID);
             GL.LinkProgram(pgmID);
+
+            int linkStatus;
+            GL.GetProgram(pgmID, GetProgramParameterName.LinkStatus, out linkStatus);
+            if (linkStatus == 0)
+            {
+                string linkLog = GL.GetProgramInfoLog(pgmID);
+                MessageBox.Show($"Shader program link failed:\nVS: {vsLog}\nFS: {fsLog}\nLink: {linkLog}",
+                    "Shader Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            if (vsID != 0)
+            {
+                GL.DetachShader(pgmID, vsID);
+                GL.DeleteShader(vsID);
+                vsID = 0;
+            }
+            if (fsID != 0)
+            {
+                GL.DetachShader(pgmID, fsID);
+                GL.DeleteShader(fsID);
+                fsID = 0;
+            }
+
             attribute_vpos = GL.GetAttribLocation(pgmID, "vPos");
             attribute_vcol = GL.GetAttribLocation(pgmID, "vColor");
             uniform_mview = GL.GetUniformLocation(pgmID, "modelView");
@@ -127,18 +158,28 @@ namespace CoordinateSystem
 
             GL.GenBuffers(1, out vbo_position);
             GL.GenBuffers(1, out vbo_color);
-            GL.GenBuffers(1, out vbo_mview);
             GL.GenBuffers(1, out ibo_elements);
         }
 
         private void panelOpenGL_Load(object sender, EventArgs e)
         {
+            panelOpenGL.MakeCurrent();
             translateCursor = Cursors.SizeAll;
-            var rotateBmp = new Bitmap(new Bitmap("Icons/rotate.png"), 32, 32);
-            rotateCursor = new Cursor(rotateBmp.GetHicon());
-            var zoomBmp = new Bitmap(new Bitmap("Icons/zoom.png"), 16, 16);
-            scaleCursor = new Cursor(zoomBmp.GetHicon());
-            aspect = panelOpenGL.ClientRectangle.Width / (float)panelOpenGL.ClientRectangle.Height;
+            using (var rawRotateBmp = new Bitmap("Icons/rotate.png"))
+            using (var rotateBmp = new Bitmap(rawRotateBmp, 32, 32))
+            {
+                rotateIconHandle = rotateBmp.GetHicon();
+                rotateCursor = new Cursor(rotateIconHandle);
+            }
+            using (var rawZoomBmp = new Bitmap("Icons/zoom.png"))
+            using (var zoomBmp = new Bitmap(rawZoomBmp, 16, 16))
+            {
+                scaleIconHandle = zoomBmp.GetHicon();
+                scaleCursor = new Cursor(scaleIconHandle);
+            }
+
+            if (panelOpenGL.ClientRectangle.Height > 0)
+                aspect = panelOpenGL.ClientRectangle.Width / (float)panelOpenGL.ClientRectangle.Height;
 
             initProgram();
             objs = new List<Volume> { new Cube() };
@@ -160,18 +201,63 @@ namespace CoordinateSystem
             vertdata = verts.ToArray();
             indicedata = inds.ToArray();
             coldata = colors.ToArray();
-            mviewdata = new Matrix4[] { Matrix4.Identity };
+
+            GL.BindBuffer(BufferTarget.ElementArrayBuffer, ibo_elements);
+            GL.BufferData(BufferTarget.ElementArrayBuffer, (IntPtr)(indicedata.Length * sizeof(int)), indicedata, BufferUsageHint.StaticDraw);
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, vbo_position);
+            GL.BufferData<Vector3>(BufferTarget.ArrayBuffer, (IntPtr)(vertdata.Length * Vector3.SizeInBytes), vertdata, BufferUsageHint.StaticDraw);
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, vbo_color);
+            GL.BufferData<Vector3>(BufferTarget.ArrayBuffer, (IntPtr)(coldata.Length * Vector3.SizeInBytes), coldata, BufferUsageHint.StaticDraw);
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
 
             GL.ClearColor(Color.CornflowerBlue);
+            glLoaded = true;
+            timerUpdateFrame.Enabled = true;
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            timerUpdateFrame.Stop();
+            if (glLoaded)
+            {
+                glLoaded = false;
+                if (!panelOpenGL.IsDisposed && panelOpenGL.Context != null)
+                {
+                    panelOpenGL.MakeCurrent();
+                    if (vbo_position != 0) GL.DeleteBuffer(vbo_position);
+                    if (vbo_color != 0) GL.DeleteBuffer(vbo_color);
+                    if (ibo_elements != 0) GL.DeleteBuffer(ibo_elements);
+                    if (pgmID != 0) GL.DeleteProgram(pgmID);
+                }
+            }
+
+            rotateCursor?.Dispose();
+            scaleCursor?.Dispose();
+            if (rotateIconHandle != IntPtr.Zero)
+            {
+                DestroyIcon(rotateIconHandle);
+                rotateIconHandle = IntPtr.Zero;
+            }
+            if (scaleIconHandle != IntPtr.Zero)
+            {
+                DestroyIcon(scaleIconHandle);
+                scaleIconHandle = IntPtr.Zero;
+            }
+
+            base.OnFormClosed(e);
         }
 
         private void panelOpenGL_Resize(object sender, EventArgs e)
         {
+            if (!glLoaded || panelOpenGL.ClientSize.Height == 0)
+                return;
+
+            panelOpenGL.MakeCurrent();
             GL.Viewport(panelOpenGL.ClientRectangle);
             aspect = panelOpenGL.ClientSize.Width / (float)panelOpenGL.ClientSize.Height;
-            var projection = Matrix4.CreatePerspectiveFieldOfView(ExtensionGL.Radians(FOV), aspect, ZNEAR, ZFAR);
-            GL.MatrixMode(MatrixMode.Projection);
-            GL.LoadMatrix(ref projection);
         }
 
         private void panelOpenGL_KeyDown(object sender, KeyEventArgs e)
@@ -220,11 +306,14 @@ namespace CoordinateSystem
         {
             Cursor = Cursors.Default;
             clickedKey = Keys.None;
-            changeMode = ChangeMode.None;
-            var t = currentTrans.Clone() as Transform3D;
-            if(t != null)
-                transforms.Add(t);
-            currentTrans = new TranslateTransform3D();
+            if (changeMode != ChangeMode.None)
+            {
+                var t = currentTrans.Clone() as Transform3D;
+                if (t != null)
+                    transforms.Add(t);
+                currentTrans = new TranslateTransform3D();
+                changeMode = ChangeMode.None;
+            }
         }
 
         private void panelOpenGL_MouseLeave(object sender, EventArgs e)
@@ -266,17 +355,23 @@ namespace CoordinateSystem
 
         private Vector3 getPointerPositionOnObjectPlane(Point endPoint)
         {
+            if (panelOpenGL.Height == 0)
+                return Vector3.Zero;
+
             // 3D line equation by 2 points camera position "Vc" and near plane position "Vn" (from mouse position) 
             // V = Vc + t*(a,b,c)
             // with (a,b,c) = Vn - Vc;
-            float adjustPos = (float)Math.Tan(ExtensionGL.Radians(FOV / 2.0f)) * 0.1f / (panelOpenGL.Height / 2.0f);
+            float adjustPos = (float)Math.Tan(ExtensionGL.Radians(FOV / 2.0f)) * ZNEAR / (panelOpenGL.Height / 2.0f);
             float dx = (endPoint.X - panelOpenGL.Width / 2);
             float dy = (endPoint.Y - panelOpenGL.Height / 2);
             float xn = dx * adjustPos;
             float yn = -dy * adjustPos;
-            Vector3 vn = new Vector3(xn, yn, camera.Position.Z - ZNEAR);
+            Vector3 vn = new Vector3(camera.Position.X + xn, camera.Position.Y + yn, camera.Position.Z - ZNEAR);
             Vector3 vc = camera.Position;
             Vector3 abc = vn - vc;
+
+            if (Math.Abs(abc.Z) < 1e-6f)
+                return Vector3.Zero;
 
             Matrix4 tmpTrans = getPreviousTransform();
             Vector3 objectOrigin = tmpTrans.ExtractTranslation();
@@ -284,8 +379,8 @@ namespace CoordinateSystem
             v.Z = objectOrigin.Z;
 
             float t = (v.Z - vc.Z) / abc.Z;
-            v.X = t * abc.X;
-            v.Y = t * abc.Y;
+            v.X = vc.X + t * abc.X;
+            v.Y = vc.Y + t * abc.Y;
             return v;
         }
 
@@ -299,7 +394,10 @@ namespace CoordinateSystem
 
         private void getRotateAroundCamera(Point endPoint)
         {
-            float adjustPos = (float)Math.Tan(ExtensionGL.Radians(FOV / 2.0f)) * 0.1f / (panelOpenGL.Height / 2.0f);
+            if (panelOpenGL.Height == 0)
+                return;
+
+            float adjustPos = (float)Math.Tan(ExtensionGL.Radians(FOV / 2.0f)) * ZNEAR / (panelOpenGL.Height / 2.0f);
             float dx = (endPoint.X - startPoint.X);
             float dy = (endPoint.Y - startPoint.Y);
             float dxmin = panelOpenGL.Width / 100f;
@@ -309,16 +407,10 @@ namespace CoordinateSystem
             float y = (Math.Abs(dy) >= dymin) ? dy * adjustPos : 0;
 
             Vector3 perp = new Vector3(-y, -x, 0f);
-            float theta = (float)Math.Atan(perp.Length / 0.1f);
-            //Compute the length of the perpendicular vector
-            if (perp.Length > float.Epsilon)             //if its non-zero
+            float theta = (float)Math.Atan(perp.Length / ZNEAR);
+            if (perp.Length > float.Epsilon)
             {
-                // Return the perpendicular vector as the transform after all
-                rotation.X = perp.X;
-                rotation.Y = perp.Y;
-                rotation.Z = perp.Z;
-                //In the quaternion values, w is cosine (theta / 2), where theta is the rotation angle
-                rotation.W = (float)Math.Cos(theta / 2);
+                rotation = Quaternion.FromAxisAngle(Vector3.Normalize(perp), theta);
 
                 var trans = new Transform3DGroup();
                 trans.TranslateBy(-camera.Position);
@@ -339,23 +431,28 @@ namespace CoordinateSystem
 
         private void getScale(Point endPoint)
         {
+            if (panelOpenGL.Height == 0)
+                return;
+
             float dy = startPoint.Y - endPoint.Y;
             if (Math.Abs(dy) > float.Epsilon)
             {
-                float scale = 1.0f + dy * SCALE_FACTOR / panelOpenGL.Height;
+                float scale = Math.Max(MIN_SCALE, 1.0f + dy * SCALE_FACTOR / panelOpenGL.Height);
                 currentTrans = new ScaleTransform3D(scale, scale, scale);
                 updateModelMatricies();
             }
         }
 
-        private void getRotation(Point endPoin)
+        private void getRotation(Point endPoint)
         {
             rotation = Quaternion.Identity;
 
-            //Return the quaternion equivalent to the rotation
-            //Compute the vector perpendicular to the begin and end vectors
-            float dx = (endPoin.X - startPoint.X);
-            float dy = (endPoin.Y - startPoint.Y);
+            int maxDim = Math.Max(panelOpenGL.Height, panelOpenGL.Width);
+            if (maxDim == 0)
+                return;
+
+            float dx = (endPoint.X - startPoint.X);
+            float dy = (endPoint.Y - startPoint.Y);
             float dxmin = panelOpenGL.Width / 100f;
             float dymin = panelOpenGL.Height / 100f;
 
@@ -363,17 +460,11 @@ namespace CoordinateSystem
             float y = (Math.Abs(dy) >= dymin) ? dy : 0;
 
             Vector3 perp = new Vector3(y, x, 0);
-            float theta = (float)(perp.Length * (2 * Math.PI / Math.Max(panelOpenGL.Height, panelOpenGL.Width)));
+            float theta = (float)(perp.Length * (2 * Math.PI / maxDim));
 
-            //Compute the length of the perpendicular vector
-            if (perp.Length > float.Epsilon)             //if its non-zero
+            if (perp.Length > float.Epsilon)
             {
-                // Return the perpendicular vector as the transform after all
-                rotation.X = perp.X;
-                rotation.Y = perp.Y;
-                rotation.Z = perp.Z;
-                //In the quaternion values, w is cosine (theta / 2), where theta is the rotation angle
-                rotation.W = (float) Math.Cos(theta / 2);
+                rotation = Quaternion.FromAxisAngle(Vector3.Normalize(perp), theta);
                 currentTrans = new QuaternionRotateTransform3D(rotation);
                 updateModelMatricies();
             }

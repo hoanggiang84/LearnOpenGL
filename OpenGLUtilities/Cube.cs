@@ -42,22 +42,22 @@ namespace OpenGLUtilities
         public override int[] GetIndices(int offset = 0)
         {
             int[] inds = new int[] {
-                //left
+                //back (z = -0.5)
                 0, 2, 1,
                 0, 3, 2,
-                //back
+                //right (x = +0.5)
                 1, 2, 6,
                 6, 5, 1,
-                //right
+                //front (z = +0.5)
                 4, 5, 6,
                 6, 7, 4,
-                //top
+                //top (y = +0.5)
                 2, 3, 6,
                 6, 3, 7,
-                //front
+                //left (x = -0.5)
                 0, 7, 3,
                 0, 4, 7,
-                //bottom
+                //bottom (y = -0.5)
                 0, 1, 5,
                 0, 5, 4
             };

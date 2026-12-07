@@ -54,7 +54,7 @@
             // 
             // timerUpdateFrame
             // 
-            this.timerUpdateFrame.Enabled = true;
+            this.timerUpdateFrame.Enabled = false;
             this.timerUpdateFrame.Interval = 25;
             this.timerUpdateFrame.Tick += new System.EventHandler(this.timerUpdateFrame_Tick);
             // 

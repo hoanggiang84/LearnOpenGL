@@ -16,24 +16,23 @@ namespace Render3DObject.Components
             return Matrix4.LookAt(Position, Position + lookat, Vector3.UnitY);
         }
 
-        public void Move(float x, float y, float z)
+        public void Move(float x, float y, float z, float deltaTime = 1.0f / 60.0f)
         {
-            var offset = new Vector3();
-            var forward = Orientation.UnityDirection();             //new Vector3((float)Math.Sin(Orientation.Yaw), 0, (float)Math.Cos(Orientation.Yaw));
-            var right = Vector3.Cross(forward, Vector3.UnitY);      //new Vector3(-forward.Z, 0, forward.X);
-
-            if (forward.X == 0)
-            {
-                Console.WriteLine("");
-            }
+            var offset = Vector3.Zero;
+            var forward = Orientation.UnityDirection();
+            var right = Vector3.Cross(forward, Vector3.UnitY);
+            if (right.LengthSquared > 1e-12f)
+                right.Normalize();
 
             offset += x * right;
-            offset += y * forward; ;
+            offset += y * forward;
             offset.Y += z;
 
-            offset.NormalizeFast();
-            offset = Vector3.Multiply(offset, MoveSpeed);
-            Position += offset;
+            if (offset.LengthSquared > 1e-12f)
+            {
+                offset.Normalize();
+                Position += offset * MoveSpeed * (deltaTime * 60.0f);
+            }
         }
 
         public void AddRotation(float x = 0, float y = 0)

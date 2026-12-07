@@ -11,7 +11,10 @@ namespace Render3DObject
         [STAThread]
         static void Main(string[] args)
         {
-            new MainWindow().Run(60);
+            using (var window = new MainWindow())
+            {
+                window.Run(60);
+            }
         }
     }
 }

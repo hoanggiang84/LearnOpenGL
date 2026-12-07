@@ -17,33 +17,32 @@ namespace Render3DObject.Components
 
             GL.BindVertexArray(_vertexArray);
             GL.BindBuffer(BufferTarget.ArrayBuffer, _buffer);
-            GL.NamedBufferStorage(
-                _buffer,
-                Vertex.SIZE * vertices.Length,        // the size needed by this buffer
-                vertices,                           // data to initialize with
-                BufferStorageFlags.MapWriteBit);    // at this point we will only write to the buffer
+            GL.BufferData(
+                BufferTarget.ArrayBuffer,
+                Vertex.SIZE * vertices.Length,
+                vertices,
+                BufferUsageHint.StaticDraw);
 
-            GL.VertexArrayAttribBinding(_vertexArray, 0, 0);
-            GL.EnableVertexArrayAttrib(_vertexArray, 0);
-            GL.VertexArrayAttribFormat(
-                _vertexArray,
+            GL.EnableVertexAttribArray(0);
+            GL.VertexAttribPointer(
                 0,                      // attribute index, from the shader location = 0
                 4,                      // size of attribute, vec4
-                VertexAttribType.Float, // contains floats
-                false,                  // does not need to be normalized as it is already, floats ignore this flag anyway
-                0);                     // relative offset, first item
+                VertexAttribPointerType.Float,
+                false,
+                Vertex.SIZE,
+                0);                     // offset for position
 
-            GL.VertexArrayAttribBinding(_vertexArray, 1, 0);
-            GL.EnableVertexArrayAttrib(_vertexArray, 1);
-            GL.VertexArrayAttribFormat(
-                _vertexArray,
+            GL.EnableVertexAttribArray(1);
+            GL.VertexAttribPointer(
                 1,                      // attribute index, from the shader location = 1
                 4,                      // size of attribute, vec4
-                VertexAttribType.Float, // contains floats
-                false,                  // does not need to be normalized as it is already, floats ignore this flag anyway
-                16);                     // relative offset after a vec4
+                VertexAttribPointerType.Float,
+                false,
+                Vertex.SIZE,
+                16);                    // offset for color (after vec4 position)
 
-            GL.VertexArrayVertexBuffer(_vertexArray, 0, _buffer, IntPtr.Zero, Vertex.SIZE);
+            GL.BindVertexArray(0);
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
 
             _initialized = true;
         }

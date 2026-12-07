@@ -39,27 +39,45 @@ namespace OpenGLUtilities
         {
             presetPosition = Vector3.Zero;
             Position = presetPosition;
-            Reset();
         }
 
         public Camera(Vector3 position)
         {
             presetPosition = position;
             Position = presetPosition;
-            Reset();
         }
 
         public Matrix4 GetViewMatrix()
         {
+            if ((Position - Target).LengthSquared < 1e-12f)
+            {
+                return Matrix4.Identity;
+            }
             return Matrix4.LookAt(Position, Target, up);
         }
 
         public void Reset()
         {
-            front = Vector3.NormalizeFast(Position - Target);
-            up = new Vector3(0f, 1f, 0f);
-            right = Vector3.NormalizeFast(Vector3.Cross(up, front));
-            up = Vector3.Cross(front, right);
+            var direction = Position - Target;
+            if (direction.LengthSquared < 1e-12f)
+            {
+                front = Vector3.UnitZ;
+                right = Vector3.UnitX;
+                up = Vector3.UnitY;
+                return;
+            }
+
+            front = Vector3.Normalize(direction);
+            var worldUp = Vector3.UnitY;
+            var cross = Vector3.Cross(worldUp, front);
+            if (cross.LengthSquared < 1e-12f)
+            {
+                worldUp = Vector3.UnitZ;
+                cross = Vector3.Cross(worldUp, front);
+            }
+
+            right = Vector3.Normalize(cross);
+            up = Vector3.Normalize(Vector3.Cross(front, right));
         }
     }
 }

@@ -94,7 +94,7 @@ namespace OpenGLUtilities
         public void SetTranslation(TranslateTransform3D translate)
         {
             // Find and remove all translation transforms
-            var translations = GetTransforms<TranslateTransform3D>();
+            var translations = GetTransforms<TranslateTransform3D>().ToList();
             foreach (var item in translations)
                 Children.Remove(item);
             Children.Add(new TranslateTransform3D(translate.OffsetX, translate.OffsetY, translate.OffsetZ));
@@ -136,8 +136,7 @@ namespace OpenGLUtilities
         /// <param name="scale">The scale to be applied</param>
         public void ScaleBy(ScaleTransform3D scale)
         {
-            // Have to add 1 to make the transformation additive!
-            Children.Add(new ScaleTransform3D(scale.ScaleX + 1, scale.ScaleY + 1, scale.ScaleZ + 1));
+            Children.Add(new ScaleTransform3D(scale.ScaleX, scale.ScaleY, scale.ScaleZ));
         }
 
         /// <summary>
@@ -168,7 +167,7 @@ namespace OpenGLUtilities
         public void SetScale(ScaleTransform3D scale)
         {
             // Find and remove all scale transforms
-            var scales = GetTransforms<ScaleTransform3D>();
+            var scales = GetTransforms<ScaleTransform3D>().ToList();
             foreach (var item in scales)
                 Children.Remove(item);
             Children.Add(new ScaleTransform3D(scale.ScaleX, scale.ScaleY, scale.ScaleZ));
@@ -204,7 +203,7 @@ namespace OpenGLUtilities
 
         public void SetRotation(Quaternion rotate)
         {
-            var rotations = GetTransforms<QuaternionRotateTransform3D>();
+            var rotations = GetTransforms<QuaternionRotateTransform3D>().ToList();
             foreach (var item in rotations)
                 Children.Remove(item);
             Children.Add(new QuaternionRotateTransform3D(rotate));

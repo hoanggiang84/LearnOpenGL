@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
 using OpenTK.Graphics.OpenGL4;
 
 namespace Render3DObject.Components
@@ -22,14 +23,15 @@ namespace Render3DObject.Components
         // surface constructor using a file
         public Surface(string fileName)
         {
-            Bitmap bmp = new Bitmap(fileName);
-            width = bmp.Width;
-            height = bmp.Height;
-            pixels = new int[width * height];
-            BitmapData data = bmp.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            IntPtr ptr = data.Scan0;
-            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, width * height);
-            bmp.UnlockBits(data);
+            using (Bitmap bmp = new Bitmap(fileName))
+            {
+                width = bmp.Width;
+                height = bmp.Height;
+                pixels = new int[width * height];
+                BitmapData data = bmp.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, width * height);
+                bmp.UnlockBits(data);
+            }
         }
         // create an OpenGL texture
         public int GenTexture()
@@ -83,28 +85,38 @@ namespace Render3DObject.Components
         // draw a rectangle
         public void Box(int x1, int y1, int x2, int y2, int c)
         {
-            int dest = y1 * width;
-            for (int y = y1; y <= y2; y++, dest += width)
+            int minX = Math.Min(x1, x2);
+            int maxX = Math.Max(x1, x2);
+            int minY = Math.Min(y1, y2);
+            int maxY = Math.Max(y1, y2);
+
+            for (int y = Math.Max(0, minY); y <= Math.Min(height - 1, maxY); y++)
             {
-                pixels[dest + x1] = c;
-                pixels[dest + x2] = c;
+                if (minX >= 0 && minX < width) pixels[y * width + minX] = c;
+                if (maxX >= 0 && maxX < width) pixels[y * width + maxX] = c;
             }
-            int dest1 = y1 * width;
-            int dest2 = y2 * width;
-            for (int x = x1; x <= x2; x++)
+            for (int x = Math.Max(0, minX); x <= Math.Min(width - 1, maxX); x++)
             {
-                pixels[dest1 + x] = c;
-                pixels[dest2 + x] = c;
+                if (minY >= 0 && minY < height) pixels[minY * width + x] = c;
+                if (maxY >= 0 && maxY < height) pixels[maxY * width + x] = c;
             }
         }
         // draw a solid bar
         public void Bar(int x1, int y1, int x2, int y2, int c)
         {
-            int dest = y1 * width;
-            for (int y = y1; y <= y2; y++, dest += width) for (int x = x1; x <= x2; x++)
+            int minX = Math.Max(0, Math.Min(x1, x2));
+            int maxX = Math.Min(width - 1, Math.Max(x1, x2));
+            int minY = Math.Max(0, Math.Min(y1, y2));
+            int maxY = Math.Min(height - 1, Math.Max(y1, y2));
+
+            int dest = minY * width;
+            for (int y = minY; y <= maxY; y++, dest += width)
+            {
+                for (int x = minX; x <= maxX; x++)
                 {
                     pixels[dest + x] = c;
                 }
+            }
         }
         // helper function for line clipping
         int OUTCODE(int x, int y)
@@ -173,9 +185,13 @@ namespace Render3DObject.Components
         // print a string
         public void Print(string t, int x, int y, int c)
         {
+            if (string.IsNullOrEmpty(t)) return;
             if (!fontReady)
             {
-                font = new Surface("../../assets/font.png");
+                const string fontPath = "../../assets/font.png";
+                if (!File.Exists(fontPath))
+                    return;
+                font = new Surface(fontPath);
                 string ch = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()_-+={}[];:<>,.?/\\ ";
                 fontRedir = new int[256];
                 for (int i = 0; i < 256; i++) fontRedir[i] = 0;
@@ -189,12 +205,20 @@ namespace Render3DObject.Components
             for (int i = 0; i < t.Length; i++)
             {
                 int f = fontRedir[(int)t[i] & 255];
-                int dest = x + i * 12 + y * width;
+                int charX = x + i * 12;
                 int src = f * 12;
-                for (int v = 0; v < font.height; v++, src += font.width, dest += width) for (int u = 0; u < 12; u++)
+                for (int v = 0; v < font.height; v++, src += font.width)
+                {
+                    int py = y + v;
+                    if (py < 0 || py >= height) continue;
+                    int destRow = py * width;
+                    for (int u = 0; u < 12; u++)
                     {
-                        if ((font.pixels[src + u] & 0xffffff) != 0) pixels[dest + u] = c;
+                        int px = charX + u;
+                        if (px < 0 || px >= width) continue;
+                        if ((font.pixels[src + u] & 0xffffff) != 0) pixels[destRow + px] = c;
                     }
+                }
             }
         }
     }
